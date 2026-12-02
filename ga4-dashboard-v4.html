@@ -394,14 +394,29 @@ function render(){
 function drawChart(D){
   const h=document.getElementById('chart');
   if(D.length<3){h.innerHTML='<p class="hint">Мало точек.</p>';return;}
-  const W=1000,H=320,P={l:8,r:8,t:22,b:30};
+  /* рисуем в реальной ширине карточки, чтобы подписи не мельчали на телефоне */
+  const cs=getComputedStyle(h),W=Math.max(260,h.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)),
+        H=Math.max(240,Math.round(W*.32)),P={l:10,r:10,t:24,b:48};
   const v=D.map(r=>r.m[1]),max=Math.max(...v,1)*1.14;
   const X=i=>P.l+(i/(D.length-1))*(W-P.l-P.r),Y=n=>H-P.b-(n/max)*(H-P.t-P.b);
   /* сглаженная кривая */
   let d=`M${X(0)},${Y(v[0])}`;
   for(let i=1;i<v.length;i++){const x0=X(i-1),y0=Y(v[i-1]),x1=X(i),y1=Y(v[i]),cx=(x0+x1)/2;
     d+=`C${cx},${y0} ${cx},${y1} ${x1},${y1}`;}
-  const st=Math.ceil(D.length/7);
+  /* ось дат: число под каждым днём, если влезает, иначе через день, через два…; отсчёт от последнего дня */
+  const MON=['янв','фев','мар','апр','май','июн','июл','авг','сен','окт','ноя','дек'];
+  const MONG=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+  const day=r=>+r.d[0].slice(6,8),mon=r=>+r.d[0].slice(4,6)-1;
+  const dx=(W-P.l-P.r)/(D.length-1),st=Math.max(1,Math.ceil(22/dx)),n=D.length;
+  const ticks=D.map((_,i)=>i).filter(i=>(n-1-i)%st===0);
+  let months=ticks.filter((i,k)=>k===0||mon(D[i])!==mon(D[ticks[k-1]]));
+  months=months.filter((i,k)=>k===months.length-1||X(months[k+1])-X(i)>=34);
+  const axis=ticks.map(i=>`<line x1="${X(i)}" x2="${X(i)}" y1="${P.t}" y2="${H-P.b}" stroke="var(--line)" stroke-width="1" opacity=".7"/>
+    <text x="${X(i)}" y="${H-P.b+18}" text-anchor="middle" style="font-size:12px;fill:var(--soft)">${day(D[i])}</text>`).join('')
+   +months.map(i=>{const end=X(i)>W-34;return `<text x="${end?W:X(i)-7}" y="${H-P.b+37}" text-anchor="${end?'end':'start'}"
+      style="font-size:12px;font-weight:600;fill:var(--ink)">${MON[mon(D[i])]}</text>`;}).join('');
+  /* наведение на день: дата и просмотры */
+  const hits=D.map((r,i)=>`<rect x="${X(i)-dx/2}" y="0" width="${dx}" height="${H}" fill="transparent"><title>${day(r)} ${MONG[mon(r)]}: ${Math.round(v[i]).toLocaleString('ru-RU')} просмотров</title></rect>`).join('');
   const mx=v.indexOf(Math.max(...v));
   h.innerHTML=`<svg viewBox="0 0 ${W} ${H}">
     <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
@@ -409,17 +424,20 @@ function drawChart(D){
       <stop offset="100%" stop-color="var(--rose)" stop-opacity="0"/></linearGradient>
       <linearGradient id="l" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="var(--coral)"/><stop offset="100%" stop-color="var(--plum)"/></linearGradient></defs>
+    ${axis}
     <path d="${d}L${X(D.length-1)},${H-P.b}L${X(0)},${H-P.b}Z" fill="url(#g)"/>
     <path d="${d}" fill="none" stroke="url(#l)" stroke-width="3.4" stroke-linecap="round"/>
     <circle cx="${X(mx)}" cy="${Y(v[mx])}" r="6" fill="var(--card)" stroke="var(--plum)" stroke-width="3"/>
     <text x="${X(mx)}" y="${Y(v[mx])-14}" text-anchor="middle"
       style="font-family:var(--disp);font-size:15px;font-weight:600;fill:var(--plum)">${fmt(v[mx])}</text>
     <circle cx="${X(v.length-1)}" cy="${Y(v[v.length-1])}" r="5.5" fill="var(--plum)"/>
-    ${D.map((r,i)=>i%st===0?`<text x="${X(i)}" y="${H-8}" text-anchor="middle"
-      style="font-size:11.5px;fill:var(--soft)">${+r.d[0].slice(6,8)}.${r.d[0].slice(4,6)}</text>`:'').join('')}
+    ${hits}
   </svg>`;
   document.getElementById('chartNote').textContent=`просмотры, ${D.length} дней · пик ${fmt(Math.max(...v))}`;
 }
+
+let rsT;
+window.addEventListener('resize',()=>{clearTimeout(rsT);rsT=setTimeout(()=>{if(S.data)drawChart(rws(S.data.rep[0]));},150);});
 
 /* ---------- страницы ---------- */
 function pageRows(){
