@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Обзор статистики</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Статистика">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23FF7A5C'/%3E%3Cstop offset='100%25' stop-color='%237B4B8A'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%23FBF5F7'/%3E%3Crect x='11' y='34' width='9' height='17' rx='4.5' fill='%23E0518A' opacity='.55'/%3E%3Crect x='27' y='25' width='9' height='26' rx='4.5' fill='%23E0518A' opacity='.8'/%3E%3Crect x='43' y='14' width='9' height='37' rx='4.5' fill='url(%23g)'/%3E%3Ccircle cx='47.5' cy='11' r='5' fill='%2312A07A'/%3E%3C/svg%3E">
 <meta name="theme-color" content="#FBF5F7">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -119,7 +123,9 @@ tr:hover td{background:#FDFAFB}
   border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:8px}
 @keyframes sp{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.spin{animation:none}*{transition:none!important}}
-@media(max-width:640px){.verdict{padding:24px 22px}td:first-child{min-width:170px}}
+@media(max-width:640px){.verdict{padding:24px 22px}td:first-child{min-width:170px}
+  .kpis{grid-template-columns:1fr 1fr;gap:10px}.kpi{padding:14px 14px 14px 18px}.kpi .v{font-size:25px}
+  #mvBody .kpi:last-child{grid-column:1/-1}#mvBody td:first-child{min-width:74px}#mvBody td,#mvBody th{padding:11px 9px}}
 </style>
 </head>
 <body>
@@ -161,6 +167,11 @@ tr:hover td{background:#FDFAFB}
   <section>
     <div class="shead"><h2>Как рос трафик</h2><span class="hint" id="chartNote"></span></div>
     <div class="card" id="chart"></div>
+  </section>
+
+  <section id="mvSec" class="hide">
+    <div class="shead"><h2>Заработок Mediavine</h2><span class="hint" id="mvInfo"></span></div>
+    <div id="mvBody"></div>
   </section>
 
   <section>
@@ -209,6 +220,7 @@ tr:hover td{background:#FDFAFB}
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 const CLIENT_ID = '37093972307-ee4j3g79hd861aqv62f0nni86crojs3q.apps.googleusercontent.com';   // ← сюда свой Client ID
+const PROXY='https://ga4-dashboard.alena-shilkina.workers.dev';   // ← адрес Cloudflare Worker (https://….workers.dev) без слэша в конце; пусто — вход по-старому и без заработка
 const SCOPE='https://www.googleapis.com/auth/analytics.readonly';
 const ADMIN='https://analyticsadmin.googleapis.com/v1beta';
 const DATA='https://analyticsdata.googleapis.com/v1beta';
@@ -255,6 +267,27 @@ function tone(v,flatBand){
 }
 
 /* ---------- авторизация ---------- */
+/* Постоянный вход через посредника: на устройстве лежит зашифрованная сессия, по ней берём свежий токен Google. */
+const getSess=()=>{try{return localStorage.getItem('sess');}catch(e){return null;}};
+const setSess=v=>{try{v?localStorage.setItem('sess',v):localStorage.removeItem('sess');}catch(e){}};
+async function proxyToken(){
+  const r=await fetch(PROXY+'/token',{headers:{Authorization:'Bearer '+getSess()}});
+  const j=await r.json().catch(()=>({}));
+  if(r.status===401){setSess(null);S.token=null;document.getElementById('connect').textContent='Войти через Google';
+    throw new Error('Вход истёк — нажми «Войти через Google».');}
+  if(!r.ok)throw new Error(j.error||'Посредник ответил ошибкой '+r.status);
+  S.token=j.access_token;S.tokenExp=Date.now()+((+j.expires_in||3600)-90)*1000;
+}
+async function proxyStart(){
+  const m=/^#(s|err)=(.+)$/.exec(location.hash);
+  if(m){history.replaceState(null,'',location.pathname+location.search);
+    if(m[1]==='s')setSess(m[2]);
+    else{let t=m[2];try{t=decodeURIComponent(t);}catch(e){}msg(esc(t));}}
+  document.getElementById('connect').textContent='Войти через Google';
+  if(!getSess())return;
+  try{msg('<span class="spin"></span>Восстанавливаю сессию…',1);await proxyToken();msg('');await loadProps();}
+  catch(e){msg(esc(e.message));}
+}
 let tokenClient=null,silent=false;
 function initAuth(){
   if(!S.cid) return false;
@@ -276,6 +309,7 @@ function silentAuth(){silent=true;if(!initAuth()){setTimeout(silentAuth,400);ret
   msg('<span class="spin"></span>Восстанавливаю сессию…',1);
   try{tokenClient.requestAccessToken({prompt:'none'});}catch(e){msg('');}}
 document.getElementById('connect').addEventListener('click',()=>{
+  if(PROXY){location.href=PROXY+'/login';return;}
   if(!S.cid)S.cid=document.getElementById('cid').value.trim();
   if(!S.cid){msg('Сначала вставь Client ID.');return;}
   S.clicked=true; if(initAuth())tokenClient.requestAccessToken({prompt:''});});
@@ -285,12 +319,14 @@ document.getElementById('saveCid').addEventListener('click',()=>{
   msg('Принято. Теперь «Подключить Google».',1);initAuth();});
 
 async function api(url,body,rt){
-  if(S.tokenExp&&Date.now()>S.tokenExp&&!rt)
+  if(PROXY&&(!S.token||Date.now()>S.tokenExp))await proxyToken();
+  else if(S.tokenExp&&Date.now()>S.tokenExp&&!rt)
     return new Promise((res,rej)=>{S.retry=()=>api(url,body,1).then(res).catch(rej);tokenClient.requestAccessToken({prompt:'none'});});
   const o={headers:{'Authorization':'Bearer '+S.token,'Content-Type':'application/json'}};
   if(body){o.method='POST';o.body=JSON.stringify(body);}
   const r=await fetch(url,o);
   if(r.status===401){S.token=null;
+    if(PROXY&&!rt)return api(url,body,1);
     if(!rt)return new Promise((res,rej)=>{S.retry=()=>api(url,body,1).then(res).catch(rej);tokenClient.requestAccessToken({prompt:'none'});});
     throw new Error('Сессия истекла — нажми «Подключить Google».');}
   if(!r.ok){let t=await r.text(),d='';try{d=JSON.parse(t).error.message;}catch(e){d=t.slice(0,300);}
@@ -328,7 +364,7 @@ function ranges(d){
   return{cur:{startDate:dstr(s),endDate:dstr(e)},prev:{startDate:dstr(ps),endDate:dstr(pe)}};
 }
 async function load(){
-  if(!S.prop||!S.token)return;
+  if(!S.prop||(!S.token&&!PROXY))return;
   const d=+document.getElementById('range').value,R=ranges(d);
   msg('<span class="spin"></span>Считаю…',1);
   try{
@@ -344,7 +380,7 @@ async function load(){
       {...F,dateRanges:[R.cur],metrics:[{name:'sessions'},{name:'screenPageViews'},{name:'averageSessionDuration'},{name:'activeUsers'}]},
       {...F,dateRanges:[R.prev],metrics:[{name:'sessions'},{name:'screenPageViews'},{name:'averageSessionDuration'},{name:'activeUsers'}]}
     ]});
-    S.data={rep:j.reports,R,days:d};msg('');render();
+    S.data={rep:j.reports,R,days:d};msg('');render();loadMV();
   }catch(e){msg(e.message);}
 }
 const rws=r=>(r&&r.rows)?r.rows.map(x=>({d:(x.dimensionValues||[]).map(v=>v.value),m:(x.metricValues||[]).map(v=>+v.value||0)})):[];
@@ -438,6 +474,67 @@ function drawChart(D){
 
 let rsT;
 window.addEventListener('resize',()=>{clearTimeout(rsT);rsT=setTimeout(()=>{if(S.data)drawChart(rws(S.data.rep[0]));},150);});
+
+/* ---------- заработок Mediavine ---------- */
+const esc=t=>String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const usd=n=>(n<0?'−':'')+'$'+Math.abs(n).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+const host=u=>String(u||'').toLowerCase().replace(/^https?:\/\//,'').replace(/^www\./,'').split('/')[0];
+const addDays=(iso,n)=>{const t=new Date(iso+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+n);return dstr(t);};
+const todayET=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+async function mvGet(path){
+  const r=await fetch(PROXY+path,{headers:{Authorization:'Bearer '+getSess()}});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error||'ошибка '+r.status);
+  return j;
+}
+async function mvSiteId(prop){
+  S.mvHosts=S.mvHosts||{};
+  if(!S.mvHosts[prop]){const j=await api(`${ADMIN}/properties/${prop}/dataStreams?pageSize=50`);
+    S.mvHosts[prop]=(j.dataStreams||[]).map(x=>host(x.webStreamData&&x.webStreamData.defaultUri)).filter(Boolean);}
+  if(!S.mvSites)S.mvSites=(await mvGet('/sites')).sites||[];
+  const f=S.mvSites.find(x=>S.mvHosts[prop].includes(host(x.domain)));
+  return f?f.id:null;
+}
+async function loadMV(){
+  if(!PROXY)return;
+  const prop=S.prop,run=S.mvRun=(S.mvRun||0)+1,body=document.getElementById('mvBody'),info=document.getElementById('mvInfo');
+  document.getElementById('mvSec').classList.remove('hide');
+  info.textContent='';body.innerHTML='<p class="hint"><span class="spin"></span>Загружаю доход…</p>';
+  try{
+    const id=await mvSiteId(prop);
+    if(run!==S.mvRun)return;
+    if(!id){body.innerHTML='<p class="hint">Этого сайта нет в Mediavine.</p>';return;}
+    const end=addDays(todayET(),-1),start=addDays(end,-59);
+    const j=await mvGet(`/earnings?site_id=${id}&start_date=${start}&end_date=${end}`);
+    if(run!==S.mvRun)return;
+    drawMV(j.data||[],end);
+  }catch(e){if(run===S.mvRun)body.innerHTML='<p class="hint">Не получилось загрузить доход: '+esc(e.message)+'</p>';}
+}
+function drawMV(rows,end){
+  const by={};rows.forEach(r=>by[r.date_et]=r);
+  /* n дней, заканчивая днём на shift раньше последнего */
+  const win=(n,shift)=>{const o={rev:0,days:0,rr:0,ss:0};
+    for(let i=0;i<n;i++){const r=by[addDays(end,-shift-i)];if(!r)continue;
+      const rev=+r.net_revenue||0,ses=+r.sessions||0;o.rev+=rev;o.days++;
+      if(ses>0){o.rr+=rev;o.ss+=ses;}}
+    o.rpm=o.ss?o.rr/o.ss*1000:null;return o;};
+  const card=(l,n)=>{const c=win(n,0),p=win(n,n),full=p.days===n&&c.days===n&&p.rev>0,d=full?c.rev/p.rev-1:null,
+      q=d==null?{c:'var(--flat)',bg:'var(--flatbg)'}:tone(d,0.03);
+    return `<div class="kpi" style="--tone:${q.c};--tonebg:${q.bg}"><div class="k">${l}</div>
+      <div class="v">${c.days?usd(c.rev):'—'}</div>${d==null?'':`<div class="d">${q.arrow} ${pct(d)}</div>`}
+      <div class="n">${c.rpm==null?'RPM пока нет':'RPM '+usd(c.rpm)}</div></div>`;};
+  const tr=[];
+  for(let i=0;i<30;i++){const iso=addDays(end,-i),r=by[iso];if(!r)continue;
+    const ses=+r.sessions||0,rev=+r.net_revenue||0;
+    tr.push(`<tr><td>${iso.slice(8)}.${iso.slice(5,7)}${r.finalized===false?'<span class="slug">оценка, может измениться</span>':''}</td>
+      <td>${usd(rev)}</td><td>${ses?usd(rev/ses*1000):'—'}</td><td>${ses?Math.round(ses).toLocaleString('ru-RU'):'—'}</td></tr>`);}
+  document.getElementById('mvInfo').textContent='по '+end.slice(8)+'.'+end.slice(5,7)+', дни по Нью-Йорку, без корректировок';
+  document.getElementById('mvBody').innerHTML=`<div class="kpis">${card('Вчера',1)}${card('7 дней',7)}${card('30 дней',30)}</div>
+    <div class="tbl" style="margin-top:14px"><div class="tscroll" style="max-height:420px;overflow-y:auto"><table>
+    <thead><tr><th style="cursor:default">День</th><th style="cursor:default">Доход</th><th style="cursor:default">RPM сеансов</th><th style="cursor:default">Сеансы</th></tr></thead>
+    <tbody>${tr.join('')||'<tr><td>Данных нет</td></tr>'}</tbody></table></div></div>
+    <p class="hint">Сеансы у Mediavine приходят с опозданием примерно на два дня, поэтому в свежих строках стоит прочерк, а RPM за период считается только по дням, где сеансы уже есть.</p>`;
+}
 
 /* ---------- страницы ---------- */
 function pageRows(){
@@ -590,7 +687,7 @@ document.getElementById('nobots').addEventListener('change',e=>{
 ['q','filt'].forEach(id=>document.getElementById(id).addEventListener('input',()=>{if(S.data)drawPages();}));
 try{const k=sessionStorage.getItem('ak');if(k)document.getElementById('akey').value=k;}catch(e){}
 if(CLIENT_ID){document.getElementById('cid').value=CLIENT_ID;
-  document.getElementById('setup').classList.add('hide');silentAuth();}
+  document.getElementById('setup').classList.add('hide');PROXY?proxyStart():silentAuth();}
 </script>
 </body>
 </html>
