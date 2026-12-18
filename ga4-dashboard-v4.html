@@ -241,7 +241,8 @@ const BOT_EXPR={orGroup:{expressions:[
 /* Свои просмотры админки WordPress не считаем никогда (PDF в /wp-content/ — это читатели, их оставляем). */
 const ADMIN_EXPR={orGroup:{expressions:[
   {filter:{fieldName:'pagePath',stringFilter:{matchType:'BEGINS_WITH',value:'/wp-admin'}}},
-  {filter:{fieldName:'pagePath',stringFilter:{matchType:'BEGINS_WITH',value:'/wp-login'}}}
+  {filter:{fieldName:'pagePath',stringFilter:{matchType:'BEGINS_WITH',value:'/wp-login'}}},
+  inL('country',['Poland'])
 ]}};
 const botFilter=()=>document.getElementById('nobots').checked
   ?{dimensionFilter:{andGroup:{expressions:[{notExpression:BOT_EXPR},{notExpression:ADMIN_EXPR}]}}}
